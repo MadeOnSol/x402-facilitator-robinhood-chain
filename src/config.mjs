@@ -61,6 +61,11 @@ export const BIND_HOST = process.env.BIND_HOST || "127.0.0.1";
 export const CONFIRMATIONS = Number(process.env.CONFIRMATIONS || 1);
 export const CLOCK_SKEW_S = Number(process.env.CLOCK_SKEW_S || 5);
 
+/** Smallest payment in USDG base units. Keep it above your gas cost, or small payments drain the relayer. */
+export const MIN_AMOUNT = BigInt(process.env.MIN_AMOUNT || 20_000);
+/** Bearer token for /verify and /settle. Required when the server is not on loopback. */
+export const API_KEY = process.env.API_KEY || "";
+
 /** Wallets this facilitator settles to. Anything else is refused, so nobody can spend your gas. */
 export const PAY_TO = (process.env.PAY_TO || "").split(",").map((a) => a.trim().toLowerCase()).filter(Boolean);
 for (const a of PAY_TO) if (!isAddress(a)) throw new Error("PAY_TO contains an invalid address");

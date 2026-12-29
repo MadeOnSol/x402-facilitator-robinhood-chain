@@ -49,12 +49,14 @@ USDG has 6 decimals, so `20000` is 0.02 USDG.
 2. The payer's EIP-712 signature
 3. That the authorization has not been used
 4. That the payer holds enough USDG
+5. A simulation of the transfer, so the token contract has the last word
 
-`/settle` repeats these checks and simulates the transfer before it spends gas.
+`/settle` repeats these checks before it spends gas.
 
 ## Before you put it in production
 
-- The server listens on `127.0.0.1` by default and has no authentication or rate limit. Keep it on a private network, or put both in front of it.
+- The server listens on `127.0.0.1` by default. To listen elsewhere you must set `API_KEY`; callers then send `Authorization: Bearer <key>` to `/verify` and `/settle`. There is no rate limit.
+- Payments below `MIN_AMOUNT` (0.02 USDG by default) are refused, so small payments cannot cost more gas than they bring in.
 - `PAY_TO` is an allowlist. Without it, anyone who can reach the server could spend your gas.
 - When `success` is false but `transaction` is set, the transfer was broadcast. Look up that transaction before you treat the payment as failed.
 - Settlements run one at a time inside one process. Do not run two processes with the same relayer wallet.

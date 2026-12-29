@@ -11,7 +11,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import {
   robinhoodChain, RPC_URL, PUBLISH_RPC_URL, X402_NETWORK, USDG_ADDRESS, USDG_ABI, USDG_DOMAIN,
-  TRANSFER_WITH_AUTHORIZATION_TYPES, PAY_TO, CONFIRMATIONS, CLOCK_SKEW_S, relayerKey,
+  TRANSFER_WITH_AUTHORIZATION_TYPES, PAY_TO, CONFIRMATIONS, CLOCK_SKEW_S, MIN_AMOUNT, relayerKey,
 } from "./config.mjs";
 
 export const publicClient = createPublicClient({ chain: robinhoodChain, transport: http(RPC_URL) });
@@ -58,6 +58,12 @@ export function extractAuthorization(paymentPayload) {
   return { from, to, value: String(value), validAfter: String(validAfter), validBefore: String(validBefore), nonce, signature };
 }
 
+/** The token refuses signatures with a high s (malleable), so refuse them here too. */
+const MAX_S = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
+function validSignatureShape(signature) {
+  return /^0x[0-9a-fA-F]{130}$/.test(signature) && BigInt(`0x${signature.slice(66, 130)}`) <= MAX_S;
+}
+
 /** Checks that need no chain access. `now` is in unix seconds. Returns null if everything is right. */
 export function staticChecks(auth, req, now, payTo = PAY_TO) {
   if (!auth) return "unparseable payment payload";
@@ -73,9 +79,22 @@ export function staticChecks(auth, req, now, payTo = PAY_TO) {
     validAfter = BigInt(auth.validAfter); validBefore = BigInt(auth.validBefore);
   } catch { return "non-integer value, amount or validity"; }
   if (value <= 0n || value !== required) return `amount mismatch (auth ${value} vs required ${required})`;
-  if (BigInt(now + CLOCK_SKEW_S) < validAfter) return "authorization not yet valid (validAfter)";
-  if (BigInt(now - CLOCK_SKEW_S) > validBefore) return "authorization expired (validBefore)";
+  if (value < MIN_AMOUNT) return `amount below the minimum of ${MIN_AMOUNT}`;
+  // The token wants validAfter < now < validBefore. Keep a margin so it cannot expire while settling.
+  if (BigInt(now) <= validAfter) return "authorization not yet valid (validAfter)";
+  if (BigInt(now + CLOCK_SKEW_S) >= validBefore) return "authorization expired (validBefore)";
+  if (!validSignatureShape(auth.signature)) return "malformed signature";
   return null;
+}
+
+/** Run the transfer without sending it: the token contract decides whether it is valid. */
+function simulateTransfer(auth, account) {
+  const { r, s, v, yParity } = parseSignature(auth.signature);
+  return publicClient.simulateContract({
+    account, address: USDG_ADDRESS, abi: USDG_ABI, functionName: "transferWithAuthorization",
+    args: [getAddress(auth.from), getAddress(auth.to), BigInt(auth.value),
+      BigInt(auth.validAfter), BigInt(auth.validBefore), auth.nonce, Number(v ?? 27 + yParity), r, s],
+  });
 }
 
 export async function verify(body, { now = Math.floor(Date.now() / 1000) } = {}) {
@@ -112,6 +131,7 @@ export async function verify(body, { now = Math.floor(Date.now() / 1000) } = {})
     ]);
     if (used) return bad("authorization nonce already used");
     if (balance < BigInt(auth.value)) return bad("insufficient USDG balance");
+    await simulateTransfer(auth, walletClient().account);
   } catch (e) {
     return bad(`on-chain check failed: ${reason(e)}`);
   }
@@ -129,14 +149,9 @@ export async function settle(body) {
     let hash = "";
     try {
       const auth = extractAuthorization(body.paymentPayload);
-      const { r, s, v, yParity } = parseSignature(auth.signature);
       const { account, client } = walletClient();
       // Simulate first, so a certain revert costs no gas.
-      const { request } = await publicClient.simulateContract({
-        account, address: USDG_ADDRESS, abi: USDG_ABI, functionName: "transferWithAuthorization",
-        args: [getAddress(auth.from), getAddress(auth.to), BigInt(auth.value),
-          BigInt(auth.validAfter), BigInt(auth.validBefore), auth.nonce, Number(v ?? 27 + yParity), r, s],
-      });
+      const { request } = await simulateTransfer(auth, account);
       const nonce = await publicClient.getTransactionCount({ address: account.address, blockTag: "pending" });
       hash = await client.writeContract({ ...request, nonce });
       const receipt = await publicClient.waitForTransactionReceipt({ hash, confirmations: CONFIRMATIONS });
