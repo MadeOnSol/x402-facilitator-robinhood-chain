@@ -1,0 +1,16 @@
+{
+  "name": "x402-facilitator-robinhood-chain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted x402 facilitator for USDG payments on Robinhood Chain",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20.6" },
+  "repository": { "type": "git", "url": "git+https://github.com/MadeOnSol/x402-facilitator-robinhood-chain.git" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/facilitator.test.mjs",
+    "smoke": "node scripts/smoke-verify.mjs"
+  },
+  "dependencies": { "viem": "^2.48.11" }
+}
